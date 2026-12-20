@@ -4,11 +4,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <sys/mman.h>
+#include <unistd.h>
+
 #include <wayland-client.h>
 #include <wayland-egl.h>
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GL/glcorearb.h>
+#include <xkbcommon/xkbcommon.h>
 
 #include "xdg-shell.h"
 
@@ -52,6 +56,8 @@ typedef struct {
 		struct xdg_surface   *xdg_surface;
 		struct xdg_toplevel  *xdg_toplevel;
 		struct wl_egl_window *egl_window;
+		struct wl_seat       *seat;
+		struct wl_keyboard   *keyboard;
 	} wl;
 	struct {
 		EGLDisplay display;
@@ -59,8 +65,13 @@ typedef struct {
 		EGLContext context;
 		EGLSurface surface;
 	} egl;
+	struct {
+		struct xkb_state   *state;
+		struct xkb_context *context;
+		struct xkb_keymap  *keymap;
+	} xkb;
 
-	bool running;
+	bool closed;
 	int width, height;
 	int pending_width, pending_height;
 } Client;
@@ -79,25 +90,15 @@ static void
 xdg_toplevel_close(void *data, struct xdg_toplevel *toplevel)
 {
 	Client *client = (Client *)data;
-	client->running = false;
-}
-
-static void
-xdg_toplevel_configure_bounds(void *data, struct xdg_toplevel *toplevel, int32_t width, int32_t height)
-{
-}
-
-static void
-xdg_toplevel_wm_capabilities(void *data, struct xdg_toplevel *toplevel, struct wl_array *capabilities)
-{
+	client->closed = true;
 }
 
 static const struct xdg_toplevel_listener
 xdg_toplevel_listener = {
 	.configure        = xdg_toplevel_configure,
 	.close            = xdg_toplevel_close,
-	.configure_bounds = xdg_toplevel_configure_bounds,
-	.wm_capabilities  = xdg_toplevel_wm_capabilities
+	.configure_bounds = 0,                      // version 4
+	.wm_capabilities  = 0                       // version 5
 };
 
 static void
@@ -132,6 +133,101 @@ xdg_wm_base_listener = {
 };
 
 static void
+keyboard_keymap(void *data, struct wl_keyboard *keyboard, uint32_t format, int32_t fd, uint32_t size)
+{
+	if (format != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1) {
+		return;
+	}
+
+	Client *client = (Client *)data;
+
+	char *keymap = (char *)mmap(0, size, PROT_READ, MAP_SHARED, fd, 0);
+	assert(keymap != MAP_FAILED);
+
+	struct xkb_keymap *xkb_keymap = xkb_keymap_new_from_string(client->xkb.context, keymap, XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
+
+	munmap(keymap, size);
+	close(fd);
+
+	struct xkb_state *xkb_state = xkb_state_new(xkb_keymap);
+	// TODO: Are these null checks necessary?
+	if (client->xkb.keymap) xkb_keymap_unref(client->xkb.keymap);
+	if (client->xkb.state)  xkb_state_unref(client->xkb.state);
+	client->xkb.keymap = xkb_keymap;
+	client->xkb.state  = xkb_state;
+}
+
+static void
+keyboard_enter(void *data, struct wl_keyboard *keyboard, uint32_t serial, struct wl_surface *surface, struct wl_array *keys)
+{
+}
+
+static void
+keyboard_leave(void *data, struct wl_keyboard *keyboard, uint32_t serial, struct wl_surface *surface)
+{
+}
+
+static void
+keyboard_key(void *data, struct wl_keyboard *keyboard, uint32_t serial, uint32_t time, uint32_t key, uint32_t state)
+{
+	Client *client = (Client *)data;
+
+	uint32_t keycode = key + 8;
+	xkb_keysym_t sym = xkb_state_key_get_one_sym(client->xkb.state, keycode);
+
+	switch (sym) {
+	case XKB_KEY_Escape: {
+		if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+			client->closed = true;
+		}
+		break;
+	}
+	}
+}
+
+static void
+keyboard_modifiers(void *data, struct wl_keyboard *keyboard, uint32_t serial, uint32_t mods_depressed, uint32_t mods_latched, uint32_t mods_locked, uint32_t group)
+{
+	Client *client = (Client *)data;
+	xkb_state_update_mask(client->xkb.state, mods_depressed, mods_latched, mods_locked, 0, 0, group);
+}
+
+static const struct wl_keyboard_listener
+keyboard_listener = {
+	.keymap      = keyboard_keymap,
+	.enter       = keyboard_enter,
+	.leave       = keyboard_leave,
+	.key         = keyboard_key,
+	.modifiers   = keyboard_modifiers,
+	.repeat_info = 0                   // version 4
+};
+
+static void
+seat_capabilities(void *data, struct wl_seat *seat, uint32_t capabilities)
+{
+	Client *client = (Client *)data;
+	bool have_keyboard = capabilities & WL_SEAT_CAPABILITY_KEYBOARD;
+	if (have_keyboard && !client->wl.keyboard) {
+		client->wl.keyboard = wl_seat_get_keyboard(seat);
+		wl_keyboard_add_listener(client->wl.keyboard, &keyboard_listener, client);
+	} else if (!have_keyboard && client->wl.keyboard) {
+		client->wl.keyboard = 0;
+		wl_keyboard_release(client->wl.keyboard);
+	}
+}
+
+static void
+seat_name(void *data, struct wl_seat *seat, const char *name)
+{
+}
+
+static const struct wl_seat_listener
+seat_listener = {
+	.capabilities = seat_capabilities,
+	.name         = seat_name
+};
+
+static void
 registry_global(void *data, struct wl_registry *registry, uint32_t name, const char *interface, uint32_t version)
 {
 	Client *client = (Client *)data;
@@ -140,6 +236,9 @@ registry_global(void *data, struct wl_registry *registry, uint32_t name, const c
 	} else if (strcmp(interface, xdg_wm_base_interface.name) == 0) {
 		client->wl.xdg_wm_base = (struct xdg_wm_base *)wl_registry_bind(registry, name, &xdg_wm_base_interface, 1);
 		xdg_wm_base_add_listener(client->wl.xdg_wm_base, &xdg_wm_base_listener, 0);
+	} else if (strcmp(interface, wl_seat_interface.name) == 0) {
+		client->wl.seat = (struct wl_seat *)wl_registry_bind(registry, name, &wl_seat_interface, 3);
+		wl_seat_add_listener(client->wl.seat, &seat_listener, client);
 	}
 }
 
@@ -161,6 +260,10 @@ main(void)
 	client.width  = client.pending_width  = 800;
 	client.height = client.pending_height = 600;
 
+	/* xkb */
+
+	client.xkb.context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+
 	/* wayland */
 
 	client.wl.display = wl_display_connect(0);
@@ -174,7 +277,7 @@ main(void)
 
 	wl_display_roundtrip(client.wl.display);
 
-	if (!client.wl.compositor || !client.wl.xdg_wm_base) {
+	if (!client.wl.compositor || !client.wl.xdg_wm_base || !client.wl.seat) {
 		fprintf(stderr, "missing globals\n");
 		exit(1);
 	}
@@ -268,10 +371,9 @@ main(void)
 
 	glViewport(0, 0, client.width, client.height);
 
-	client.running = true;
-	while (client.running && wl_display_dispatch_pending(client.wl.display) != -1) {
-		// glClearColor(0.2f, 0.3f, 0.3f, 1.0f);
-		// glClear(GL_COLOR_BUFFER_BIT);
+	while (!client.closed && wl_display_dispatch_pending(client.wl.display) != -1) {
+		glClearColor(0.2f, 0.3f, 0.3f, 1.0f);
+		glClear(GL_COLOR_BUFFER_BIT);
 		eglSwapBuffers(client.egl.display, client.egl.surface);
 	}
 
