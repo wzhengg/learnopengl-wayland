@@ -426,24 +426,30 @@ main(void)
 
 	/* configure vertex attributes */
 
-	float vertices[] = {
+	float vertices1[] = {
 		-0.90f, -0.45f, 0.00f,
 		 0.00f, -0.45f, 0.00f,
 		-0.45f,  0.45f, 0.00f,
+	};
+	float vertices2[] = {
 		 0.00f, -0.45f, 0.00f,
 		 0.90f, -0.45f, 0.00f,
 		 0.45f,  0.45f, 0.00f
 	};
 
-	unsigned int vao;
-	glGenVertexArrays(1, &vao);
-	glBindVertexArray(vao);
+	unsigned int vaos[2], vbos[2];
+	glGenVertexArrays(2, vaos);
+	glGenBuffers(2, vbos);
 
-	unsigned int vbo;
-	glGenBuffers(1, &vbo);
-	glBindBuffer(GL_ARRAY_BUFFER, vbo);
-	glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
+	glBindVertexArray(vaos[0]);
+	glBindBuffer(GL_ARRAY_BUFFER, vbos[0]);
+	glBufferData(GL_ARRAY_BUFFER, sizeof(vertices1), vertices1, GL_STATIC_DRAW);
+	glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3*sizeof(float), 0);
+	glEnableVertexAttribArray(0);
 
+	glBindVertexArray(vaos[1]);
+	glBindBuffer(GL_ARRAY_BUFFER, vbos[1]);
+	glBufferData(GL_ARRAY_BUFFER, sizeof(vertices2), vertices2, GL_STATIC_DRAW);
 	glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3*sizeof(float), 0);
 	glEnableVertexAttribArray(0);
 
@@ -457,16 +463,18 @@ main(void)
 		glClear(GL_COLOR_BUFFER_BIT);
 
 		glUseProgram(shader_program);
-		glBindVertexArray(vao);
-		glDrawArrays(GL_TRIANGLES, 0, 6);
+		glBindVertexArray(vaos[0]);
+		glDrawArrays(GL_TRIANGLES, 0, 3);
+		glBindVertexArray(vaos[1]);
+		glDrawArrays(GL_TRIANGLES, 0, 3);
 
 		eglSwapBuffers(client.egl.display, client.egl.surface);
 	}
 
 	/* cleanup */
 
-	glDeleteVertexArrays(1, &vao);
-	glDeleteBuffers(1, &vbo);
+	glDeleteVertexArrays(2, vaos);
+	glDeleteBuffers(2, vbos);
 	glDeleteProgram(shader_program);
 
 	eglMakeCurrent(client.egl.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
