@@ -26,7 +26,11 @@ static PFNGLCLEARCOLORPROC              glClearColor;
 static PFNGLCOMPILESHADERPROC           glCompileShader;
 static PFNGLCREATEPROGRAMPROC           glCreateProgram;
 static PFNGLCREATESHADERPROC            glCreateShader;
+static PFNGLDELETEBUFFERSPROC           glDeleteBuffers;
+static PFNGLDELETEPROGRAMPROC           glDeleteProgram;
 static PFNGLDELETESHADERPROC            glDeleteShader;
+static PFNGLDELETEVERTEXARRAYSPROC      glDeleteVertexArrays;
+static PFNGLDRAWARRAYSPROC              glDrawArrays;
 static PFNGLENABLEVERTEXATTRIBARRAYPROC glEnableVertexAttribArray;
 static PFNGLGENERATEMIPMAPPROC          glGenerateMipmap;
 static PFNGLGENBUFFERSPROC              glGenBuffers;
@@ -253,6 +257,22 @@ registry_listener = {
 	.global_remove = registry_global_remove
 };
 
+static const char *vertex_shader_source =
+	"#version 330 core\n"
+	"layout (location = 0) in vec3 aPos;\n"
+	"void main()\n"
+	"{\n"
+	"gl_Position = vec4(aPos, 1.0);\n"
+	"}";
+
+static const char *fragment_shader_source =
+	"#version 330 core\n"
+	"out vec4 fragColor;\n"
+	"void main()\n"
+	"{\n"
+	"fragColor = vec4(1.0f, 0.5f, 0.2f, 1.0f);\n"
+	"}";
+
 int
 main(void)
 {
@@ -347,7 +367,11 @@ main(void)
 	glCompileShader           = (PFNGLCOMPILESHADERPROC)eglGetProcAddress("glCompileShader");
 	glCreateProgram           = (PFNGLCREATEPROGRAMPROC)eglGetProcAddress("glCreateProgram");
 	glCreateShader            = (PFNGLCREATESHADERPROC)eglGetProcAddress("glCreateShader");
+	glDeleteBuffers           = (PFNGLDELETEBUFFERSPROC)eglGetProcAddress("glDeleteBuffers");
+	glDeleteProgram           = (PFNGLDELETEPROGRAMPROC)eglGetProcAddress("glDeleteProgram");
 	glDeleteShader            = (PFNGLDELETESHADERPROC)eglGetProcAddress("glDeleteShader");
+	glDeleteVertexArrays      = (PFNGLDELETEVERTEXARRAYSPROC)eglGetProcAddress("glDeleteVertexArrays");
+	glDrawArrays              = (PFNGLDRAWARRAYSPROC)eglGetProcAddress("glDrawArrays");
 	glEnableVertexAttribArray = (PFNGLENABLEVERTEXATTRIBARRAYPROC)eglGetProcAddress("glEnableVertexAttribArray");
 	glGenerateMipmap          = (PFNGLGENERATEMIPMAPPROC)eglGetProcAddress("glGenerateMipmap");
 	glGenBuffers              = (PFNGLGENBUFFERSPROC)eglGetProcAddress("glGenBuffers");
@@ -367,17 +391,78 @@ main(void)
 	glVertexAttribPointer     = (PFNGLVERTEXATTRIBPOINTERPROC)eglGetProcAddress("glVertexAttribPointer");
 	glViewport                = (PFNGLVIEWPORTPROC)eglGetProcAddress("glViewport");
 
-	/* main loop */
+	/* vertex shader and fragment shader */
 
-	glViewport(0, 0, client.width, client.height);
+	int success;
+	unsigned int vertex_shader = glCreateShader(GL_VERTEX_SHADER);
+	glShaderSource(vertex_shader, 1, &vertex_shader_source, 0);
+	glCompileShader(vertex_shader);
+	glGetShaderiv(vertex_shader, GL_COMPILE_STATUS, &success);
+	if (!success) {
+		fprintf(stderr, "failed to compile vertex shader\n");
+		exit(1);
+	}
+	unsigned int fragment_shader = glCreateShader(GL_FRAGMENT_SHADER);
+	glShaderSource(fragment_shader, 1, &fragment_shader_source, 0);
+	glCompileShader(fragment_shader);
+	glGetShaderiv(fragment_shader, GL_COMPILE_STATUS, &success);
+	if (!success) {
+		fprintf(stderr, "failed to compile fragment shader\n");
+		exit(1);
+	}
+	unsigned int shader_program = glCreateProgram();
+	glAttachShader(shader_program, vertex_shader);
+	glAttachShader(shader_program, fragment_shader);
+	glLinkProgram(shader_program);
+	glGetProgramiv(shader_program, GL_LINK_STATUS, &success);
+	if (!success) {
+		fprintf(stderr, "failed to link shaders\n");
+		exit(1);
+	}
+	glDeleteShader(vertex_shader);
+	glDeleteShader(fragment_shader);
+
+	/* configure vertex attributes */
+
+	float vertices[] = {
+		-0.5f, -0.5f, 0.0f,
+		 0.5f, -0.5f, 0.0f,
+		 0.0f,  0.5f, 0.0f
+	};
+
+	unsigned int vao;
+	glGenVertexArrays(1, &vao);
+	glBindVertexArray(vao);
+
+	unsigned int vbo;
+	glGenBuffers(1, &vbo);
+	glBindBuffer(GL_ARRAY_BUFFER, vbo);
+	glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
+
+	glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3*sizeof(float), 0);
+	glEnableVertexAttribArray(0);
+
+	glBindBuffer(GL_ARRAY_BUFFER, 0);
+	glBindVertexArray(0);
+
+	/* main loop */
 
 	while (!client.closed && wl_display_dispatch_pending(client.wl.display) != -1) {
 		glClearColor(0.2f, 0.3f, 0.3f, 1.0f);
 		glClear(GL_COLOR_BUFFER_BIT);
+
+		glUseProgram(shader_program);
+		glBindVertexArray(vao);
+		glDrawArrays(GL_TRIANGLES, 0, 3);
+
 		eglSwapBuffers(client.egl.display, client.egl.surface);
 	}
 
 	/* cleanup */
+
+	glDeleteVertexArrays(1, &vao);
+	glDeleteBuffers(1, &vbo);
+	glDeleteProgram(shader_program);
 
 	eglMakeCurrent(client.egl.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     eglDestroySurface(client.egl.display, client.egl.surface);
