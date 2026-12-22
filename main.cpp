@@ -266,12 +266,20 @@ static const char *vertex_shader_source =
 	"gl_Position = vec4(aPos, 1.0);\n"
 	"}";
 
-static const char *fragment_shader_source =
+static const char *fragment_shader_orange_source =
 	"#version 330 core\n"
 	"out vec4 fragColor;\n"
 	"void main()\n"
 	"{\n"
 	"fragColor = vec4(1.0f, 0.5f, 0.2f, 1.0f);\n"
+	"}";
+
+static const char *fragment_shader_yellow_source =
+	"#version 330 core\n"
+	"out vec4 fragColor;\n"
+	"void main()\n"
+	"{\n"
+	"fragColor = vec4(1.0f, 1.0f, 0.0f, 1.0f);\n"
 	"}";
 
 int
@@ -404,25 +412,43 @@ main(void)
 		fprintf(stderr, "failed to compile vertex shader\n");
 		exit(1);
 	}
-	unsigned int fragment_shader = glCreateShader(GL_FRAGMENT_SHADER);
-	glShaderSource(fragment_shader, 1, &fragment_shader_source, 0);
-	glCompileShader(fragment_shader);
-	glGetShaderiv(fragment_shader, GL_COMPILE_STATUS, &success);
+	unsigned int fragment_shader_orange = glCreateShader(GL_FRAGMENT_SHADER);
+	glShaderSource(fragment_shader_orange, 1, &fragment_shader_orange_source, 0);
+	glCompileShader(fragment_shader_orange);
+	glGetShaderiv(fragment_shader_orange, GL_COMPILE_STATUS, &success);
 	if (!success) {
-		fprintf(stderr, "failed to compile fragment shader\n");
+		fprintf(stderr, "failed to compile orange fragment shader\n");
 		exit(1);
 	}
-	unsigned int shader_program = glCreateProgram();
-	glAttachShader(shader_program, vertex_shader);
-	glAttachShader(shader_program, fragment_shader);
-	glLinkProgram(shader_program);
-	glGetProgramiv(shader_program, GL_LINK_STATUS, &success);
+	unsigned int fragment_shader_yellow = glCreateShader(GL_FRAGMENT_SHADER);
+	glShaderSource(fragment_shader_yellow, 1, &fragment_shader_yellow_source, 0);
+	glCompileShader(fragment_shader_yellow);
+	glGetShaderiv(fragment_shader_yellow, GL_COMPILE_STATUS, &success);
+	if (!success) {
+		fprintf(stderr, "failed to compile yellow fragment shader\n");
+		exit(1);
+	}
+	unsigned int shader_program_orange = glCreateProgram();
+	glAttachShader(shader_program_orange, vertex_shader);
+	glAttachShader(shader_program_orange, fragment_shader_orange);
+	glLinkProgram(shader_program_orange);
+	glGetProgramiv(shader_program_orange, GL_LINK_STATUS, &success);
+	if (!success) {
+		fprintf(stderr, "failed to link shaders\n");
+		exit(1);
+	}
+	unsigned int shader_program_yellow = glCreateProgram();
+	glAttachShader(shader_program_yellow, vertex_shader);
+	glAttachShader(shader_program_yellow, fragment_shader_yellow);
+	glLinkProgram(shader_program_yellow);
+	glGetProgramiv(shader_program_yellow, GL_LINK_STATUS, &success);
 	if (!success) {
 		fprintf(stderr, "failed to link shaders\n");
 		exit(1);
 	}
 	glDeleteShader(vertex_shader);
-	glDeleteShader(fragment_shader);
+	glDeleteShader(fragment_shader_orange);
+	glDeleteShader(fragment_shader_yellow);
 
 	/* configure vertex attributes */
 
@@ -462,9 +488,10 @@ main(void)
 		glClearColor(0.2f, 0.3f, 0.3f, 1.0f);
 		glClear(GL_COLOR_BUFFER_BIT);
 
-		glUseProgram(shader_program);
+		glUseProgram(shader_program_orange);
 		glBindVertexArray(vaos[0]);
 		glDrawArrays(GL_TRIANGLES, 0, 3);
+		glUseProgram(shader_program_yellow);
 		glBindVertexArray(vaos[1]);
 		glDrawArrays(GL_TRIANGLES, 0, 3);
 
@@ -475,7 +502,8 @@ main(void)
 
 	glDeleteVertexArrays(2, vaos);
 	glDeleteBuffers(2, vbos);
-	glDeleteProgram(shader_program);
+	glDeleteProgram(shader_program_orange);
+	glDeleteProgram(shader_program_yellow);
 
 	eglMakeCurrent(client.egl.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     eglDestroySurface(client.egl.display, client.egl.surface);
