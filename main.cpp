@@ -4,7 +4,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 #include <sys/mman.h>
 #include <unistd.h>
@@ -264,18 +263,21 @@ registry_listener = {
 static const char *vertex_shader_source =
 	"#version 330 core\n"
 	"layout (location = 0) in vec3 aPos;\n"
+	"layout (location = 1) in vec3 aColor;\n"
+	"out vec3 ourColor;\n"
 	"void main()\n"
 	"{\n"
 	"gl_Position = vec4(aPos, 1.0);\n"
+	"ourColor = aColor;\n"
 	"}";
 
 static const char *fragment_shader_source =
 	"#version 330 core\n"
+	"in vec3 ourColor;\n"
 	"out vec4 fragColor;\n"
-	"uniform vec4 ourColor;\n"
 	"void main()\n"
 	"{\n"
-	"fragColor = ourColor;\n"
+	"fragColor = vec4(ourColor, 1.0);\n"
 	"}";
 
 int
@@ -432,9 +434,9 @@ main(void)
 	/* configure vertex attributes */
 
 	float vertices[] = {
-		-0.5f, -0.5f, 0.0f,
-		 0.5f, -0.5f, 0.0f,
-		 0.0f,  0.5f, 0.0f
+		 0.5f, -0.5f, 0.0f, 1.0f, 0.0f, 0.0f,
+		-0.5f, -0.5f, 0.0f, 0.0f, 1.0f, 0.0f,
+		 0.0f,  0.5f, 0.0f, 0.0f, 0.0f, 1.0f
 	};
 
 	unsigned int vao, vbo;
@@ -446,8 +448,10 @@ main(void)
 	glBindBuffer(GL_ARRAY_BUFFER, vbo);
 	glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
 
-	glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3*sizeof(float), 0);
+	glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6*sizeof(float), 0);
 	glEnableVertexAttribArray(0);
+	glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6*sizeof(float), (void *)(3*sizeof(float)));
+	glEnableVertexAttribArray(1);
 
 	glBindVertexArray(0);
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
@@ -459,16 +463,6 @@ main(void)
 		glClear(GL_COLOR_BUFFER_BIT);
 
 		glUseProgram(shader_program);
-
-		struct timespec time;
-		int rc = clock_gettime(CLOCK_MONOTONIC, &time);
-		assert(rc == 0);
-
-		float t = (float)time.tv_sec + (float)time.tv_nsec / 1.0e9f;
-		float green = (sinf(t) / 2.0f) + 0.5f;
-		int vertex_color_location = glGetUniformLocation(shader_program, "ourColor");
-		glUniform4f(vertex_color_location, 0.0f, green, 0.0f, 1.0f);
-
 		glBindVertexArray(vao);
 		glDrawArrays(GL_TRIANGLES, 0, 3);
 
