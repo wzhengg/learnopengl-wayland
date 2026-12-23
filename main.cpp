@@ -266,11 +266,10 @@ static const char *vertex_shader_source =
 	"layout (location = 0) in vec3 aPos;\n"
 	"layout (location = 1) in vec3 aColor;\n"
 	"out vec3 ourColor;\n"
-	"uniform float xOffset;\n"
 	"void main()\n"
 	"{\n"
-	"gl_Position = vec4(aPos.x + xOffset, aPos.y, aPos.z, 1.0);\n"
-	"ourColor = aColor;\n"
+	"gl_Position = vec4(aPos, 1.0);\n"
+	"ourColor = aPos;\n"
 	"}";
 
 static const char *fragment_shader_source =
@@ -461,15 +460,12 @@ main(void)
 
 	/* main loop */
 
-	int offset_location = glGetUniformLocation(shader_program, "xOffset");
-	assert(offset_location != -1);
-
 	while (!client.closed && wl_display_dispatch_pending(client.wl.display) != -1) {
 		glClearColor(0.2f, 0.3f, 0.3f, 1.0f);
 		glClear(GL_COLOR_BUFFER_BIT);
 
 		glUseProgram(shader_program);
-		glUniform1f(offset_location, 0.5f);
+
 		glBindVertexArray(vao);
 		glDrawArrays(GL_TRIANGLES, 0, 3);
 
