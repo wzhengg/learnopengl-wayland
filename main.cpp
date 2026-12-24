@@ -19,6 +19,7 @@
 #include "stb_image.h"
 #include "xdg-shell.h"
 
+static PFNGLACTIVETEXTUREPROC           glActiveTexture;
 static PFNGLATTACHSHADERPROC            glAttachShader;
 static PFNGLBINDBUFFERPROC              glBindBuffer;
 static PFNGLBINDTEXTUREPROC             glBindTexture;
@@ -32,6 +33,7 @@ static PFNGLCREATESHADERPROC            glCreateShader;
 static PFNGLDELETEBUFFERSPROC           glDeleteBuffers;
 static PFNGLDELETEPROGRAMPROC           glDeleteProgram;
 static PFNGLDELETESHADERPROC            glDeleteShader;
+static PFNGLDELETETEXTURESPROC          glDeleteTextures;
 static PFNGLDELETEVERTEXARRAYSPROC      glDeleteVertexArrays;
 static PFNGLDRAWARRAYSPROC              glDrawArrays;
 static PFNGLDRAWELEMENTSPROC            glDrawElements;
@@ -282,10 +284,11 @@ static const char *fragment_shader_source =
 	"in vec3 ourColor;\n"
 	"in vec2 texCoord;\n"
 	"out vec4 fragColor;\n"
-	"uniform sampler2D ourTexture;\n"
+	"uniform sampler2D tex1;\n"
+	"uniform sampler2D tex2;\n"
 	"void main()\n"
 	"{\n"
-	"fragColor = texture(ourTexture, texCoord);\n"
+	"fragColor = mix(texture(tex1, texCoord), texture(tex2, texCoord), 0.2);\n"
 	"}";
 
 int
@@ -372,6 +375,7 @@ main(void)
 	/* load gl functions */
 
 	// TODO: Loop and check function pointers not null.
+	glActiveTexture           = (PFNGLACTIVETEXTUREPROC)eglGetProcAddress("glActiveTexture");
 	glAttachShader            = (PFNGLATTACHSHADERPROC)eglGetProcAddress("glAttachShader");
 	glBindBuffer              = (PFNGLBINDBUFFERPROC)eglGetProcAddress("glBindBuffer");
 	glBindTexture             = (PFNGLBINDTEXTUREPROC)eglGetProcAddress("glBindTexture");
@@ -385,6 +389,7 @@ main(void)
 	glDeleteBuffers           = (PFNGLDELETEBUFFERSPROC)eglGetProcAddress("glDeleteBuffers");
 	glDeleteProgram           = (PFNGLDELETEPROGRAMPROC)eglGetProcAddress("glDeleteProgram");
 	glDeleteShader            = (PFNGLDELETESHADERPROC)eglGetProcAddress("glDeleteShader");
+	glDeleteTextures          = (PFNGLDELETETEXTURESPROC)eglGetProcAddress("glDeleteTextures");
 	glDeleteVertexArrays      = (PFNGLDELETEVERTEXARRAYSPROC)eglGetProcAddress("glDeleteVertexArrays");
 	glDrawArrays              = (PFNGLDRAWARRAYSPROC)eglGetProcAddress("glDrawArrays");
 	glDrawElements            = (PFNGLDRAWELEMENTSPROC)eglGetProcAddress("glDrawElements");
@@ -485,30 +490,51 @@ main(void)
 		exit(1);
 	}
 
-	unsigned int texture;
-	glGenTextures(1, &texture);
-	glBindTexture(GL_TEXTURE_2D, texture);
-
+	unsigned int tex1;
+	glGenTextures(1, &tex1);
+	glBindTexture(GL_TEXTURE_2D, tex1);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, width, height, 0, GL_RGB, GL_UNSIGNED_BYTE, data);
 	glGenerateMipmap(GL_TEXTURE_2D);
-
 	stbi_image_free(data);
+
+	stbi_set_flip_vertically_on_load(true);
+	data = stbi_load("awesomeface.png", &width, &height, &channels, 0);
+	if (!data) {
+		fprintf(stderr, "failed to load awesomeface.png\n");
+		exit(1);
+	}
+
+	unsigned int tex2;
+	glGenTextures(1, &tex2);
+	glBindTexture(GL_TEXTURE_2D, tex2);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
+	glGenerateMipmap(GL_TEXTURE_2D);
+	stbi_image_free(data);
+
 	glBindTexture(GL_TEXTURE_2D, 0);
 
 	/* main loop */
+
+	glUseProgram(shader_program);
+	glUniform1i(glGetUniformLocation(shader_program, "tex1"), 0);
+	glUniform1i(glGetUniformLocation(shader_program, "tex2"), 1);
 
 	while (!client.closed && wl_display_dispatch_pending(client.wl.display) != -1) {
 		glClearColor(0.2f, 0.3f, 0.3f, 1.0f);
 		glClear(GL_COLOR_BUFFER_BIT);
 
-		glUseProgram(shader_program);
-
-		glBindTexture(GL_TEXTURE_2D, texture);
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, tex1);
+		glActiveTexture(GL_TEXTURE1);
+		glBindTexture(GL_TEXTURE_2D, tex2);
 		glBindVertexArray(vao);
 		glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
 
@@ -519,6 +545,9 @@ main(void)
 
 	glDeleteVertexArrays(1, &vao);
 	glDeleteBuffers(1, &vbo);
+	glDeleteBuffers(1, &ebo);
+	glDeleteTextures(1, &tex1);
+	glDeleteTextures(1, &tex2);
 	glDeleteProgram(shader_program);
 
 	eglMakeCurrent(client.egl.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
