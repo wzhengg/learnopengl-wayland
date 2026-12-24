@@ -86,6 +86,8 @@ typedef struct {
 	bool closed;
 	int width, height;
 	int pending_width, pending_height;
+
+	float mix_value;
 } Client;
 
 static void
@@ -194,6 +196,20 @@ keyboard_key(void *data, struct wl_keyboard *keyboard, uint32_t serial, uint32_t
 		}
 		break;
 	}
+	case XKB_KEY_Up: {
+		if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+			client->mix_value += 0.05f;
+			if (client->mix_value > 1.0f) client->mix_value = 1.0f;
+		}
+		break;
+	}
+	case XKB_KEY_Down: {
+		if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+			client->mix_value -= 0.05f;
+			if (client->mix_value < 0.0f) client->mix_value = 0.0f;
+		}
+		break;
+	}
 	}
 }
 
@@ -286,9 +302,10 @@ static const char *fragment_shader_source =
 	"out vec4 fragColor;\n"
 	"uniform sampler2D tex1;\n"
 	"uniform sampler2D tex2;\n"
+	"uniform float mixValue;\n"
 	"void main()\n"
 	"{\n"
-	"fragColor = mix(texture(tex1, texCoord), texture(tex2, texCoord), 0.2);\n"
+	"fragColor = mix(texture(tex1, texCoord), texture(tex2, texCoord), mixValue);\n"
 	"}";
 
 int
@@ -448,10 +465,10 @@ main(void)
 	/* configure vertex attributes */
 
 	float vertices[] = {
-		 0.5f,  0.5f, 0.0f, 1.0f, 0.0f, 0.0f, 0.55f, 0.55f,
-		 0.5f, -0.5f, 0.0f, 0.0f, 1.0f, 0.0f, 0.55f, 0.45f,
-		-0.5f, -0.5f, 0.0f, 0.0f, 0.0f, 1.0f, 0.45f, 0.45f,
-		-0.5f,  0.5f, 0.0f, 1.0f, 1.0f, 0.0f, 0.45f, 0.55f
+		 0.5f,  0.5f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f,
+		 0.5f, -0.5f, 0.0f, 0.0f, 1.0f, 0.0f, 1.0f, 0.0f,
+		-0.5f, -0.5f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
+		-0.5f,  0.5f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f
 	};
 	unsigned int indices[] = {
 		0, 1, 3,
@@ -495,8 +512,8 @@ main(void)
 	glBindTexture(GL_TEXTURE_2D, tex1);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, width, height, 0, GL_RGB, GL_UNSIGNED_BYTE, data);
 	glGenerateMipmap(GL_TEXTURE_2D);
 	stbi_image_free(data);
@@ -513,8 +530,8 @@ main(void)
 	glBindTexture(GL_TEXTURE_2D, tex2);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
 	glGenerateMipmap(GL_TEXTURE_2D);
 	stbi_image_free(data);
@@ -536,6 +553,7 @@ main(void)
 		glActiveTexture(GL_TEXTURE1);
 		glBindTexture(GL_TEXTURE_2D, tex2);
 		glBindVertexArray(vao);
+		glUniform1f(glGetUniformLocation(shader_program, "mixValue"), client.mix_value);
 		glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
 
 		eglSwapBuffers(client.egl.display, client.egl.surface);
