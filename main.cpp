@@ -539,8 +539,8 @@ main(void)
 		float t = (float)time.tv_sec + (float)time.tv_nsec / 1e9;
 
 		glm::mat4 transform = glm::mat4(1.0f);
-		transform = glm::translate(transform, glm::vec3(0.5f, -0.5f, 0.0f));
 		transform = glm::rotate(transform, t, glm::vec3(0.0, 0.0, 1.0));
+		transform = glm::translate(transform, glm::vec3(0.5f, -0.5f, 0.0f));
 		glUniformMatrix4fv(glGetUniformLocation(shader_program, "transform"), 1, GL_FALSE, glm::value_ptr(transform));
 
 		glActiveTexture(GL_TEXTURE0);
