@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include <sys/mman.h>
 #include <unistd.h>
@@ -14,6 +15,10 @@
 #include <EGL/eglext.h>
 #include <GL/glcorearb.h>
 #include <xkbcommon/xkbcommon.h>
+
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/type_ptr.hpp>
 
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
@@ -54,6 +59,7 @@ static PFNGLTEXPARAMETERIPROC           glTexParameteri;
 static PFNGLUNIFORM1FPROC               glUniform1f;
 static PFNGLUNIFORM1IPROC               glUniform1i;
 static PFNGLUNIFORM4FPROC               glUniform4f;
+static PFNGLUNIFORMMATRIX4FVPROC        glUniformMatrix4fv;
 static PFNGLUSEPROGRAMPROC              glUseProgram;
 static PFNGLVERTEXATTRIBPOINTERPROC     glVertexAttribPointer;
 static PFNGLVIEWPORTPROC                glViewport;
@@ -86,8 +92,6 @@ typedef struct {
 	bool closed;
 	int width, height;
 	int pending_width, pending_height;
-
-	float mix_value;
 } Client;
 
 static void
@@ -196,20 +200,6 @@ keyboard_key(void *data, struct wl_keyboard *keyboard, uint32_t serial, uint32_t
 		}
 		break;
 	}
-	case XKB_KEY_Up: {
-		if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
-			client->mix_value += 0.05f;
-			if (client->mix_value > 1.0f) client->mix_value = 1.0f;
-		}
-		break;
-	}
-	case XKB_KEY_Down: {
-		if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
-			client->mix_value -= 0.05f;
-			if (client->mix_value < 0.0f) client->mix_value = 0.0f;
-		}
-		break;
-	}
 	}
 }
 
@@ -284,28 +274,24 @@ registry_listener = {
 static const char *vertex_shader_source =
 	"#version 330 core\n"
 	"layout (location = 0) in vec3 aPos;\n"
-	"layout (location = 1) in vec3 aColor;\n"
-	"layout (location = 2) in vec2 aTexCoord;\n"
-	"out vec3 ourColor;\n"
+	"layout (location = 1) in vec2 aTexCoord;\n"
 	"out vec2 texCoord;\n"
+	"uniform mat4 transform;\n"
 	"void main()\n"
 	"{\n"
-	"gl_Position = vec4(aPos, 1.0);\n"
-	"ourColor = aPos;\n"
+	"gl_Position = transform * vec4(aPos, 1.0);\n"
 	"texCoord = aTexCoord;\n"
 	"}";
 
 static const char *fragment_shader_source =
 	"#version 330 core\n"
-	"in vec3 ourColor;\n"
 	"in vec2 texCoord;\n"
 	"out vec4 fragColor;\n"
 	"uniform sampler2D tex1;\n"
 	"uniform sampler2D tex2;\n"
-	"uniform float mixValue;\n"
 	"void main()\n"
 	"{\n"
-	"fragColor = mix(texture(tex1, texCoord), texture(tex2, texCoord), mixValue);\n"
+	"fragColor = mix(texture(tex1, texCoord), texture(tex2, texCoord), 0.2);\n"
 	"}";
 
 int
@@ -427,6 +413,7 @@ main(void)
 	glUniform1f               = (PFNGLUNIFORM1FPROC)eglGetProcAddress("glUniform1f");
 	glUniform1i               = (PFNGLUNIFORM1IPROC)eglGetProcAddress("glUniform1i");
 	glUniform4f               = (PFNGLUNIFORM4FPROC)eglGetProcAddress("glUniform4f");
+	glUniformMatrix4fv        = (PFNGLUNIFORMMATRIX4FVPROC)eglGetProcAddress("glUniformMatrix4fv");
 	glUseProgram              = (PFNGLUSEPROGRAMPROC)eglGetProcAddress("glUseProgram");
 	glVertexAttribPointer     = (PFNGLVERTEXATTRIBPOINTERPROC)eglGetProcAddress("glVertexAttribPointer");
 	glViewport                = (PFNGLVIEWPORTPROC)eglGetProcAddress("glViewport");
@@ -465,10 +452,10 @@ main(void)
 	/* configure vertex attributes */
 
 	float vertices[] = {
-		 0.5f,  0.5f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f,
-		 0.5f, -0.5f, 0.0f, 0.0f, 1.0f, 0.0f, 1.0f, 0.0f,
-		-0.5f, -0.5f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
-		-0.5f,  0.5f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f
+		 0.5f,  0.5f, 0.0f, 1.0f, 1.0f,
+		 0.5f, -0.5f, 0.0f, 1.0f, 0.0f,
+		-0.5f, -0.5f, 0.0f, 0.0f, 0.0f,
+		-0.5f,  0.5f, 0.0f, 0.0f, 1.0f
 	};
 	unsigned int indices[] = {
 		0, 1, 3,
@@ -484,12 +471,10 @@ main(void)
 
 	glBindBuffer(GL_ARRAY_BUFFER, vbo);
 	glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
-	glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 8*sizeof(float), 0);
+	glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 5*sizeof(float), 0);
 	glEnableVertexAttribArray(0);
-	glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 8*sizeof(float), (void *)(3*sizeof(float)));
+	glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 5*sizeof(float), (void *)(3*sizeof(float)));
 	glEnableVertexAttribArray(1);
-	glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 8*sizeof(float), (void *)(6*sizeof(float)));
-	glEnableVertexAttribArray(2);
 
 	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ebo);
 	glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(indices), indices, GL_STATIC_DRAW);
@@ -548,12 +533,21 @@ main(void)
 		glClearColor(0.2f, 0.3f, 0.3f, 1.0f);
 		glClear(GL_COLOR_BUFFER_BIT);
 
+		struct timespec time;
+		int rc = clock_gettime(CLOCK_MONOTONIC, &time);
+		assert(rc == 0);
+		float t = (float)time.tv_sec + (float)time.tv_nsec / 1e9;
+
+		glm::mat4 transform = glm::mat4(1.0f);
+		transform = glm::translate(transform, glm::vec3(0.5f, -0.5f, 0.0f));
+		transform = glm::rotate(transform, t, glm::vec3(0.0, 0.0, 1.0));
+		glUniformMatrix4fv(glGetUniformLocation(shader_program, "transform"), 1, GL_FALSE, glm::value_ptr(transform));
+
 		glActiveTexture(GL_TEXTURE0);
 		glBindTexture(GL_TEXTURE_2D, tex1);
 		glActiveTexture(GL_TEXTURE1);
 		glBindTexture(GL_TEXTURE_2D, tex2);
 		glBindVertexArray(vao);
-		glUniform1f(glGetUniformLocation(shader_program, "mixValue"), client.mix_value);
 		glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
 
 		eglSwapBuffers(client.egl.display, client.egl.surface);

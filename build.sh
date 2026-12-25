@@ -8,6 +8,6 @@ wayland-scanner --strict private-code  $XDG_SHELL xdg-shell.c
 
 gcc -c xdg-shell.c -o xdg-shell.o
 
-FLAGS="-Wall -Wextra -std=c++11 -O0 -ggdb -Wno-unused-parameter"
+FLAGS="-Iincludes -Wall -Wextra -std=c++11 -O0 -ggdb -Wno-unused-parameter"
 LIBS="-lwayland-client -lwayland-egl -lEGL -lxkbcommon"
-g++ $FLAGS $LIBS -Iincludes -o main main.cpp xdg-shell.o
+g++ $FLAGS $LIBS -o main main.cpp xdg-shell.o
