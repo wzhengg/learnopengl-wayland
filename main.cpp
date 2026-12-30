@@ -584,14 +584,22 @@ main(void)
 
 		glBindVertexArray(vao);
 
+		glm::mat4 view = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -3.0f));
+		glm::mat4 projection = glm::perspective(glm::radians(45.0f), (float)client.width/(float)client.height, 0.1f, 100.0f);
+		glUniformMatrix4fv(glGetUniformLocation(shader_program, "view"), 1, GL_FALSE, glm::value_ptr(view));
+		glUniformMatrix4fv(glGetUniformLocation(shader_program, "projection"), 1, GL_FALSE, glm::value_ptr(projection));
 		for (int i = 0; i < 10; ++i) {
 			glm::mat4 model = glm::translate(glm::mat4(1.0f), cube_positions[i]);
-			model = glm::rotate(model, glm::radians(20.0f*i), glm::vec3(1.0f, 0.3f, 0.5f));
-			glm::mat4 view = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -3.0f));
-			glm::mat4 projection = glm::perspective(glm::radians(45.0f), (float)client.width/(float)client.height, 0.1f, 100.0f);
+			float angle = i * 20.0f;
+			if (i%3 == 0) {
+				struct timespec time;
+				int rc = clock_gettime(CLOCK_MONOTONIC, &time);
+				assert(rc == 0);
+				float t = (float)time.tv_sec + (float)time.tv_nsec/1e9;
+				angle = t * 25.0f;
+			}
+			model = glm::rotate(model, glm::radians(angle), glm::vec3(1.0f, 0.3f, 0.5f));
 			glUniformMatrix4fv(glGetUniformLocation(shader_program, "model"), 1, GL_FALSE, glm::value_ptr(model));
-			glUniformMatrix4fv(glGetUniformLocation(shader_program, "view"), 1, GL_FALSE, glm::value_ptr(view));
-			glUniformMatrix4fv(glGetUniformLocation(shader_program, "projection"), 1, GL_FALSE, glm::value_ptr(projection));
 			glDrawArrays(GL_TRIANGLES, 0, 36);
 		}
 
