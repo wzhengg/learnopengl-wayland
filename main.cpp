@@ -93,6 +93,15 @@ typedef struct {
 	bool closed;
 	int width, height;
 	int pending_width, pending_height;
+
+	struct {
+		glm::vec3 pos;
+		glm::vec3 front;
+		glm::vec3 up;
+	} camera;
+
+	float delta_time;
+	float last_time;
 } Client;
 
 static void
@@ -194,10 +203,40 @@ keyboard_key(void *data, struct wl_keyboard *keyboard, uint32_t serial, uint32_t
 	uint32_t keycode = key + 8;
 	xkb_keysym_t sym = xkb_state_key_get_one_sym(client->xkb.state, keycode);
 
+	// TODO: This is technically wrong because the key event occurs independently of
+	// frame boundaries. Inputs need to be buffered and processed at frame boundaries.
+	float camera_speed = 2.5f * client->delta_time;
+
+	// TODO: key repeat
+
 	switch (sym) {
 	case XKB_KEY_Escape: {
 		if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
 			client->closed = true;
+		}
+		break;
+	}
+	case XKB_KEY_w: {
+		if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+			client->camera.pos += camera_speed * client->camera.front;
+		}
+		break;
+	}
+	case XKB_KEY_r: {
+		if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+			client->camera.pos -= camera_speed * client->camera.front;
+		}
+		break;
+	}
+	case XKB_KEY_a: {
+		if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+			client->camera.pos -= camera_speed * glm::normalize(glm::cross(client->camera.front, client->camera.up));
+		}
+		break;
+	}
+	case XKB_KEY_s: {
+		if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+			client->camera.pos += camera_speed * glm::normalize(glm::cross(client->camera.front, client->camera.up));
 		}
 		break;
 	}
@@ -297,12 +336,24 @@ static const char *fragment_shader_source =
 	"fragColor = mix(texture(tex1, texCoord), texture(tex2, texCoord), 0.2);\n"
 	"}";
 
+static float gettime(void)
+{
+	struct timespec t;
+	int rc = clock_gettime(CLOCK_MONOTONIC, &t);
+	assert(rc == 0);
+	return (float)t.tv_sec + (float)t.tv_nsec/1e9;
+}
+
 int
 main(void)
 {
 	Client client = {};
 	client.width  = client.pending_width  = 800;
 	client.height = client.pending_height = 600;
+
+	client.camera.pos   = glm::vec3(0.0f, 0.0f, 3.0f);
+	client.camera.front = glm::vec3(0.0f, 0.0f, -1.0f);
+	client.camera.up    = glm::vec3(0.0f, 1.0f, 0.0f);
 
 	/* xkb */
 
@@ -573,7 +624,13 @@ main(void)
 	glUniform1i(glGetUniformLocation(shader_program, "tex1"), 0);
 	glUniform1i(glGetUniformLocation(shader_program, "tex2"), 1);
 
+	client.last_time = gettime();
+
 	while (!client.closed && wl_display_dispatch_pending(client.wl.display) != -1) {
+		float time = gettime();
+		client.delta_time = time - client.last_time;
+		client.last_time = time;
+
 		glClearColor(0.2f, 0.3f, 0.3f, 1.0f);
 		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
@@ -584,15 +641,7 @@ main(void)
 
 		glBindVertexArray(vao);
 
-		struct timespec time;
-		int rc = clock_gettime(CLOCK_MONOTONIC, &time);
-		assert(rc == 0);
-		float t = (float)time.tv_sec + (float)time.tv_nsec/1e9;
-
-		const float radius = 10.0f;
-		float camera_x = radius * sinf(t);
-		float camera_z = radius * cosf(t);
-		glm::mat4 view = glm::lookAt(glm::vec3(camera_x, 0.0f, camera_z), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+		glm::mat4 view = glm::lookAt(client.camera.pos, client.camera.pos + client.camera.front, client.camera.up);
 		glm::mat4 projection = glm::perspective(glm::radians(45.0f), (float)client.width/(float)client.height, 0.1f, 100.0f);
 		glUniformMatrix4fv(glGetUniformLocation(shader_program, "view"), 1, GL_FALSE, glm::value_ptr(view));
 		glUniformMatrix4fv(glGetUniformLocation(shader_program, "projection"), 1, GL_FALSE, glm::value_ptr(projection));
