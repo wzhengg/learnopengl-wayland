@@ -23,6 +23,8 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
 #include "xdg-shell.h"
+#include "pointer-constraints.h"
+#include "relative-pointer.h"
 
 static PFNGLACTIVETEXTUREPROC           glActiveTexture;
 static PFNGLATTACHSHADERPROC            glAttachShader;
@@ -67,16 +69,21 @@ static PFNGLVIEWPORTPROC                glViewport;
 
 typedef struct {
 	struct {
-		struct wl_display    *display;
-		struct wl_registry   *registry;
-		struct wl_compositor *compositor;
-		struct wl_surface    *surface;
-		struct xdg_wm_base   *xdg_wm_base;
-		struct xdg_surface   *xdg_surface;
-		struct xdg_toplevel  *xdg_toplevel;
-		struct wl_egl_window *egl_window;
-		struct wl_seat       *seat;
-		struct wl_keyboard   *keyboard;
+		struct wl_display                      *display;
+		struct wl_registry                     *registry;
+		struct wl_compositor                   *compositor;
+		struct wl_surface                      *surface;
+		struct xdg_wm_base                     *xdg_wm_base;
+		struct xdg_surface                     *xdg_surface;
+		struct xdg_toplevel                    *xdg_toplevel;
+		struct wl_egl_window                   *egl_window;
+		struct wl_seat                         *seat;
+		struct wl_keyboard                     *keyboard;
+		struct wl_pointer                      *pointer;
+		struct zwp_pointer_constraints_v1      *pointer_constraints;
+		struct zwp_locked_pointer_v1           *locked_pointer;
+		struct zwp_relative_pointer_manager_v1 *relative_pointer_manager;
+		struct zwp_relative_pointer_v1         *relative_pointer;
 	} wl;
 	struct {
 		EGLDisplay display;
@@ -98,10 +105,20 @@ typedef struct {
 		glm::vec3 pos;
 		glm::vec3 front;
 		glm::vec3 up;
+		float     yaw;
+		float     pitch;
+		float     fov;
 	} camera;
 
 	float delta_time;
 	float last_time;
+
+	struct {
+		double last_x;
+		double last_y;
+		double x;
+		double y;
+	} pointer;
 } Client;
 
 static void
@@ -250,6 +267,11 @@ keyboard_modifiers(void *data, struct wl_keyboard *keyboard, uint32_t serial, ui
 	xkb_state_update_mask(client->xkb.state, mods_depressed, mods_latched, mods_locked, 0, 0, group);
 }
 
+static void
+keyboard_repeat_info(void *data, struct wl_keyboard *keyboard, int32_t rate, int32_t delay)
+{
+}
+
 static const struct wl_keyboard_listener
 keyboard_listener = {
 	.keymap      = keyboard_keymap,
@@ -257,20 +279,160 @@ keyboard_listener = {
 	.leave       = keyboard_leave,
 	.key         = keyboard_key,
 	.modifiers   = keyboard_modifiers,
-	.repeat_info = 0                   // version 4
+	.repeat_info = keyboard_repeat_info
+};
+
+static void
+pointer_enter(void *data, struct wl_pointer *pointer, uint32_t serial, struct wl_surface *surface, wl_fixed_t x, wl_fixed_t y)
+{
+	Client *client = (Client *)data;
+	client->pointer.last_x = client->pointer.x = wl_fixed_to_double(x);
+	client->pointer.last_y = client->pointer.y = wl_fixed_to_double(y);
+	wl_pointer_set_cursor(pointer, serial, 0, 0, 0);
+}
+
+static void
+pointer_leave(void *data, struct wl_pointer *pointer, uint32_t serial, struct wl_surface *surface)
+{
+}
+
+static void
+pointer_motion(void *data, struct wl_pointer *pointer, uint32_t time, wl_fixed_t x, wl_fixed_t y)
+{
+	// No motion events will be sent while the pointer is locked.
+}
+
+static void
+pointer_button(void *data, struct wl_pointer *pointer, uint32_t serial, uint32_t time, uint32_t button, uint32_t state)
+{
+}
+
+static void
+pointer_axis(void *data, struct wl_pointer *pointer, uint32_t time, uint32_t axis, wl_fixed_t value)
+{
+	Client *client = (Client *)data;
+	if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL) {
+		// TODO: This is supposed to be done in the frame event.
+		client->camera.fov += wl_fixed_to_double(value);
+		if (client->camera.fov < 1.0f)  client->camera.fov = 1.0f;
+		if (client->camera.fov > 45.0f) client->camera.fov = 45.0f;
+	}
+}
+
+static void
+pointer_frame(void *data, struct wl_pointer *pointer)
+{
+	Client *client = (Client *)data;
+
+	float x_offset = client->pointer.x - client->pointer.last_x;
+	float y_offset = client->pointer.last_y - client->pointer.y;
+	client->pointer.last_x = client->pointer.x;
+	client->pointer.last_y = client->pointer.y;
+
+	float sens = 0.1f;
+	x_offset *= sens;
+	y_offset *= sens;
+
+	client->camera.yaw   += x_offset;
+	client->camera.pitch += y_offset;
+
+	if (client->camera.pitch >  89.0f) client->camera.pitch =  89.0f;
+	if (client->camera.pitch < -89.0f) client->camera.pitch = -89.0f;
+
+	glm::vec3 direction;
+	direction.x = cosf(glm::radians(client->camera.yaw)) * cosf(glm::radians(client->camera.pitch));
+	direction.y = sinf(glm::radians(client->camera.pitch));
+	direction.z = sinf(glm::radians(client->camera.yaw)) * cosf(glm::radians(client->camera.pitch));
+	client->camera.front = glm::normalize(direction);
+}
+
+static void
+pointer_axis_source(void *data, struct wl_pointer *pointer, uint32_t source)
+{
+}
+
+static void
+pointer_axis_stop(void *data, struct wl_pointer *pointer, uint32_t time, uint32_t axis)
+{
+}
+
+static void
+pointer_axis_discrete(void *data, struct wl_pointer *pointer, uint32_t axis, int32_t discrete)
+{
+}
+
+static const struct wl_pointer_listener
+pointer_listener = {
+	.enter                   = pointer_enter,
+	.leave                   = pointer_leave,
+	.motion                  = pointer_motion,
+	.button                  = pointer_button,
+	.axis                    = pointer_axis,
+	.frame                   = pointer_frame,
+	.axis_source             = pointer_axis_source,
+	.axis_stop               = pointer_axis_stop,
+	.axis_discrete           = pointer_axis_discrete, // deprecated since version 8
+	.axis_value120           = 0,                     // version 8
+	.axis_relative_direction = 0,                     // version 9
+	.warp                    = 0                      // version 11
+};
+
+static void
+locked_pointer_locked(void *data, struct zwp_locked_pointer_v1 *pointer)
+{
+}
+
+static void
+locked_pointer_unlocked(void *data, struct zwp_locked_pointer_v1 *pointer)
+{
+}
+
+static const struct zwp_locked_pointer_v1_listener
+locked_pointer_listener = {
+	.locked   = locked_pointer_locked,
+	.unlocked = locked_pointer_unlocked
+};
+
+static void
+relative_pointer_relative_motion(void *data, struct zwp_relative_pointer_v1 *pointer, uint32_t utime_hi, uint32_t utime_lo, wl_fixed_t dx, wl_fixed_t dy, wl_fixed_t dx_unaccel, wl_fixed_t dy_unaccel)
+{
+	Client *client = (Client *)data;
+	client->pointer.x += wl_fixed_to_double(dx);
+	client->pointer.y += wl_fixed_to_double(dy);
+}
+
+static const struct zwp_relative_pointer_v1_listener
+relative_pointer_listener = {
+	.relative_motion = relative_pointer_relative_motion
 };
 
 static void
 seat_capabilities(void *data, struct wl_seat *seat, uint32_t capabilities)
 {
 	Client *client = (Client *)data;
+
 	bool have_keyboard = capabilities & WL_SEAT_CAPABILITY_KEYBOARD;
 	if (have_keyboard && !client->wl.keyboard) {
 		client->wl.keyboard = wl_seat_get_keyboard(seat);
 		wl_keyboard_add_listener(client->wl.keyboard, &keyboard_listener, client);
 	} else if (!have_keyboard && client->wl.keyboard) {
-		client->wl.keyboard = 0;
 		wl_keyboard_release(client->wl.keyboard);
+		client->wl.keyboard = 0;
+	}
+
+	bool have_pointer = capabilities & WL_SEAT_CAPABILITY_POINTER;
+	if (have_pointer && !client->wl.pointer) {
+		client->wl.pointer = wl_seat_get_pointer(client->wl.seat);
+		wl_pointer_add_listener(client->wl.pointer, &pointer_listener, client);
+		client->wl.locked_pointer = zwp_pointer_constraints_v1_lock_pointer(client->wl.pointer_constraints, client->wl.surface, client->wl.pointer, 0, ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_PERSISTENT);
+		zwp_locked_pointer_v1_add_listener(client->wl.locked_pointer, &locked_pointer_listener, 0);
+		client->wl.relative_pointer = zwp_relative_pointer_manager_v1_get_relative_pointer(client->wl.relative_pointer_manager, client->wl.pointer);
+		zwp_relative_pointer_v1_add_listener(client->wl.relative_pointer, &relative_pointer_listener, client);
+	} else if (!have_pointer && client->wl.pointer) {
+		zwp_relative_pointer_v1_destroy(client->wl.relative_pointer);
+		zwp_locked_pointer_v1_destroy(client->wl.locked_pointer);
+		wl_pointer_release(client->wl.pointer);
+		client->wl.pointer = 0;
 	}
 }
 
@@ -295,8 +457,12 @@ registry_global(void *data, struct wl_registry *registry, uint32_t name, const c
 		client->wl.xdg_wm_base = (struct xdg_wm_base *)wl_registry_bind(registry, name, &xdg_wm_base_interface, 1);
 		xdg_wm_base_add_listener(client->wl.xdg_wm_base, &xdg_wm_base_listener, 0);
 	} else if (strcmp(interface, wl_seat_interface.name) == 0) {
-		client->wl.seat = (struct wl_seat *)wl_registry_bind(registry, name, &wl_seat_interface, 3);
+		client->wl.seat = (struct wl_seat *)wl_registry_bind(registry, name, &wl_seat_interface, 5);
 		wl_seat_add_listener(client->wl.seat, &seat_listener, client);
+	} else if (strcmp(interface, zwp_pointer_constraints_v1_interface.name) == 0) {
+		client->wl.pointer_constraints = (struct zwp_pointer_constraints_v1 *)wl_registry_bind(registry, name, &zwp_pointer_constraints_v1_interface, 1);
+	} else if (strcmp(interface, zwp_relative_pointer_manager_v1_interface.name) == 0) {
+		client->wl.relative_pointer_manager = (struct zwp_relative_pointer_manager_v1 *)wl_registry_bind(registry, name, &zwp_relative_pointer_manager_v1_interface, 1);
 	}
 }
 
@@ -351,9 +517,11 @@ main(void)
 	client.width  = client.pending_width  = 800;
 	client.height = client.pending_height = 600;
 
-	client.camera.pos   = glm::vec3(0.0f, 0.0f, 3.0f);
+	client.camera.pos   = glm::vec3(0.0f, 0.0f,  3.0f);
 	client.camera.front = glm::vec3(0.0f, 0.0f, -1.0f);
-	client.camera.up    = glm::vec3(0.0f, 1.0f, 0.0f);
+	client.camera.up    = glm::vec3(0.0f, 1.0f,  0.0f);
+	client.camera.yaw   = -90.0f;
+	client.camera.fov   = 45.0f;
 
 	/* xkb */
 
@@ -372,7 +540,7 @@ main(void)
 
 	wl_display_roundtrip(client.wl.display);
 
-	if (!client.wl.compositor || !client.wl.xdg_wm_base || !client.wl.seat) {
+	if (!client.wl.compositor || !client.wl.xdg_wm_base || !client.wl.seat || !client.wl.pointer_constraints || !client.wl.relative_pointer_manager) {
 		fprintf(stderr, "missing globals\n");
 		exit(1);
 	}
@@ -642,7 +810,7 @@ main(void)
 		glBindVertexArray(vao);
 
 		glm::mat4 view = glm::lookAt(client.camera.pos, client.camera.pos + client.camera.front, client.camera.up);
-		glm::mat4 projection = glm::perspective(glm::radians(45.0f), (float)client.width/(float)client.height, 0.1f, 100.0f);
+		glm::mat4 projection = glm::perspective(glm::radians(client.camera.fov), (float)client.width/(float)client.height, 0.1f, 100.0f);
 		glUniformMatrix4fv(glGetUniformLocation(shader_program, "view"), 1, GL_FALSE, glm::value_ptr(view));
 		glUniformMatrix4fv(glGetUniformLocation(shader_program, "projection"), 1, GL_FALSE, glm::value_ptr(projection));
 		for (int i = 0; i < 10; ++i) {
@@ -669,6 +837,8 @@ main(void)
     eglDestroyContext(client.egl.display, client.egl.context);
 	eglTerminate(client.egl.display);
 
+	zwp_relative_pointer_manager_v1_destroy(client.wl.relative_pointer_manager);
+	zwp_pointer_constraints_v1_destroy(client.wl.pointer_constraints);
 	xdg_toplevel_destroy(client.wl.xdg_toplevel);
 	xdg_surface_destroy(client.wl.xdg_surface);
 	wl_surface_destroy(client.wl.surface);
